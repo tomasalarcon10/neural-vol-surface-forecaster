@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volatility Surface Forecaster</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js"></script>
+<style>
+  :root { --ink:#1F2430; --muted:#5B6475; --grid:#E3E7EE; --teal:#00798C; --orange:#D9822B; --red:#B3412E; --bg:#F6F7F9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Calibri, "Segoe UI", Carlito, Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:14px 24px; background:#fff; border-bottom:1px solid var(--grid); } header h1 { font-size:20px; margin:0; } header .sub { color:var(--muted); font-size:13px; }
+  main { padding:18px 24px; max-width:1400px; margin:0 auto; }
+  .card { background:#fff; border:1px solid var(--grid); border-radius:10px; padding:14px 18px; margin-bottom:16px; }
+  h3 { font-size:15px; margin:0 0 10px; }
+  .grid2 { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:16px; }
+  input[type=range] { width:100%; accent-color: var(--teal); }
+  .row { display:flex; justify-content:space-between; font-size:14px; margin-bottom:6px; } .row b { color:var(--teal); }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; } th, td { padding:6px 8px; border-bottom:1px solid var(--grid); text-align:right; } th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:600; } .pos { color:var(--teal); font-weight:700; } .neg { color:var(--red); }
+  .note { color:var(--muted); font-size:12.5px; }
+  @media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header><h1>Can a neural network forecast tomorrow's volatility surface?</h1>
+<div class="sub">S&amp;P 500 implied volatility at 9 days to 1 year (Cboe indices) and the SKEW index. Pick any day in the test period: the models' forecasts for the next day are computed in your browser from data up to that day.</div></header>
+<main>
+  <div class="card"><div class="row"><span>Forecast made at the close of <b id="d0"></b> for <b id="d1"></b></span><span id="vixnow"></span></div>
+    <input type="range" id="day"></div>
+  <div class="grid2">
+    <div class="card"><h3>Term structure: today, tomorrow and the forecasts</h3><div id="ts" style="height:340px"></div></div>
+    <div class="card"><h3>Tomorrow's change, forecast vs actual (log points ×100)</h3><table id="tbl"></table></div>
+  </div>
+  <div class="card"><h3>Out-of-sample record (all test days)</h3><table id="rec"></table>
+    <div class="note">R² vs random walk: share of the squared error of "no change" that the model removes. Negative means worse than assuming tomorrow equals today. DM: Diebold-Mariano t-statistic, negative favours the model.</div></div>
+  <div class="note">Data: Cboe VIX9D, VIX, VIX3M, VIX6M, VIX1Y and SKEW and SPY, from Yahoo Finance. Not investment advice.</div>
+</main>
+<script>/*ENGINE_JS*/</script>
+<script>
+const D = /*DATA*/null, M = D.metrics;
+const INK = "#1F2430", GRID = "#E3E7EE", TEAL = "#00798C", ORANGE = "#D9822B", MUTED = "#9AA3B2";
+const LAB = { vix9d: "9 days", vix: "30 days", vix3m: "3 months", vix6m: "6 months", vix1y: "1 year", skew: "SKEW" };
+const font = { family: "Calibri, Carlito, Arial", size: 13, color: INK };
+const { Y, r } = VS.prep(D);
+const days = []; D.dates.forEach((s, t) => { if (t >= D.start && t + 1 < D.dates.length && +D.dates[t + 1].slice(0, 4) >= D.first_test) days.push(t); });
+const sl = document.getElementById("day"); sl.min = 0; sl.max = days.length - 1; sl.value = days.length - 1;
+function forecast(t) {
+  const y = D.dates[t + 1].slice(0, 4), f = VS.features(Y, r, t);
+  return { har: VS.harPredict(D.params.har[y], Y, t), mlp: VS.mlpPredict(D.params.mlp[y], f) };
+}
+function render() {
+  const t = days[+sl.value], p = forecast(t), k = D.series.length;
+  document.getElementById("d0").textContent = D.dates[t]; document.getElementById("d1").textContent = D.dates[t + 1];
+  document.getElementById("vixnow").textContent = `VIX ${D.levels.vix[t].toFixed(2)}, SKEW ${D.levels.skew[t].toFixed(1)}`;
+  const x = D.tenor_days, lv = (row) => row.slice(0, 5).map(Math.exp);
+  const fc = (d) => Y[t].slice(0, 5).map((v, j) => Math.exp(v + d[j]));
+  Plotly.react("ts", [
+    { x, y: lv(Y[t]), name: "Today", mode: "lines+markers", line: { color: MUTED, width: 2 } },
+    { x, y: lv(Y[t + 1]), name: "Tomorrow (actual)", mode: "lines+markers", line: { color: INK, width: 2.6 } },
+    { x, y: fc(p.har), name: "HAR forecast", mode: "lines+markers", line: { color: ORANGE, width: 1.6, dash: "dot" } },
+    { x, y: fc(p.mlp), name: "Neural network forecast", mode: "lines+markers", line: { color: TEAL, width: 2 } }],
+    { margin: { l: 50, r: 10, t: 10, b: 40 }, font, legend: { orientation: "h", y: 1.15 }, xaxis: { type: "log", title: { text: "Maturity (days)" }, tickvals: x, gridcolor: GRID }, yaxis: { title: { text: "Implied vol (%)" }, gridcolor: GRID } },
+    { displayModeBar: false, responsive: true });
+  const act = D.series.map((_, j) => Y[t + 1][j] - Y[t][j]);
+  const c = (v) => `<td class="${v >= 0 ? "pos" : "neg"}">${(v * 100).toFixed(2)}</td>`;
+  document.getElementById("tbl").innerHTML = `<tr><th>Series</th><th>Actual</th><th>HAR</th><th>Neural network</th></tr>` +
+    D.series.map((s, j) => `<tr><td>${LAB[s]}</td>${c(act[j])}<td id="h_${s}">${(p.har[j] * 100).toFixed(2)}</td><td id="m_${s}">${(p.mlp[j] * 100).toFixed(2)}</td></tr>`).join("");
+}
+const f1 = (v) => (v * 100).toFixed(1) + "%";
+document.getElementById("rec").innerHTML = `<tr><th>Series</th><th>Random walk RMSE</th><th>HAR R²</th><th>Network R²</th><th>Network R², VIX ≥ 25</th><th>DM HAR vs RW</th><th>DM network vs RW</th></tr>` +
+  D.series.map((s, j) => `<tr><td>${LAB[s]}</td><td>${M.by_model.rw.rmse_pct[j].toFixed(2)}%</td><td>${f1(M.by_model.har.r2_vs_rw[j])}</td><td>${f1(M.by_model.mlp.r2_vs_rw[j])}</td><td>${f1(M.by_model.mlp.r2_vs_rw_stress[j])}</td><td>${M.dm.har_vs_rw[j].toFixed(2)}</td><td>${M.dm.mlp_vs_rw[j].toFixed(2)}</td></tr>`).join("");
+sl.addEventListener("input", render);
+render();
+</script>
+</body>
+</html>
